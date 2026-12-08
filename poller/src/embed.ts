@@ -1,9 +1,13 @@
 import { BedrockRuntimeClient, InvokeModelCommand } from "@aws-sdk/client-bedrock-runtime";
 import type pg from "pg";
 
-export const EMBED_MODEL_ID = "amazon.titan-embed-text-v2:0";
-export const EMBED_DIMENSIONS = 512; // must match items.embedding vector(512)
-const MAX_CHARS = 2000;
+// Cohere Embed English v3 on Bedrock: up to 96 texts per request, which matters
+// because on-demand quotas are per request (20/min here; Titan V2 was 60/min, 1 text each).
+export const EMBED_MODEL_ID = "cohere.embed-english-v3";
+export const EMBED_DIMENSIONS = 1024; // must match items.embedding vector(1024)
+export const EMBED_BATCH = 96;
+const MIN_REQUEST_GAP_MS = 3100; // 20 requests/min quota
+const MAX_CHARS = 2000; // Cohere's per-text limit is 2048 chars
 const MAX_ATTEMPTS = 5;
 
 export interface EmbedRow {
@@ -76,7 +80,7 @@ export class Embedder {
     this.client = new BedrockRuntimeClient({ region, maxAttempts: 1 });
   }
 
-  async embed(text: string, outOfTime: () => boolean): Promise<number[] | null> {
+  async embedBatch(texts: string[], outOfTime: () => boolean): Promise<number[][]> {
     for (let attempt = 1; ; attempt++) {
       try {
         const res = await this.client.send(
@@ -84,14 +88,22 @@ export class Embedder {
             modelId: EMBED_MODEL_ID,
             contentType: "application/json",
             accept: "application/json",
-            body: JSON.stringify({ inputText: text, dimensions: EMBED_DIMENSIONS, normalize: true }),
+            body: JSON.stringify({
+              texts,
+              input_type: "search_document",
+              truncate: "END",
+              embedding_types: ["float"],
+            }),
           }),
         );
-        const out = JSON.parse(new TextDecoder().decode(res.body)) as { embedding?: number[] };
-        if (!out.embedding || out.embedding.length !== EMBED_DIMENSIONS) {
-          throw new Error(`unexpected embedding length ${out.embedding?.length}`);
+        const out = JSON.parse(new TextDecoder().decode(res.body)) as {
+          embeddings?: number[][] | { float?: number[][] };
+        };
+        const vecs = Array.isArray(out.embeddings) ? out.embeddings : out.embeddings?.float;
+        if (!vecs || vecs.length !== texts.length || vecs.some((v) => v.length !== EMBED_DIMENSIONS)) {
+          throw new Error(`unexpected embeddings shape (${vecs?.length} for ${texts.length} texts)`);
         }
-        return out.embedding;
+        return vecs;
       } catch (err) {
         const name = (err as { name?: string }).name ?? "";
         if (name === "AccessDeniedException" || name === "UnrecognizedClientException") {
@@ -104,7 +116,7 @@ export class Embedder {
           name === "InternalServerException" ||
           name === "TimeoutError";
         if (!retryable || attempt >= MAX_ATTEMPTS || outOfTime()) throw err;
-        const delay = Math.min(4000, 200 * 2 ** (attempt - 1)) * (0.5 + Math.random());
+        const delay = Math.min(8000, 1000 * 2 ** (attempt - 1)) * (0.5 + Math.random());
         await new Promise((r) => setTimeout(r, delay));
       }
     }
@@ -122,7 +134,7 @@ const TODO = "i.embedding IS NULL AND NOT i.deleted AND NOT i.dead";
 //   1. items by local accounts' HN users (canonical HN ids, so the (by, time) index applies)
 //   2. stories currently in any feed, by rank
 //   3. newest stories
-//   4. newest comments
+// Other users' comments are never embedded: /foryou ranks stories only.
 export async function nextEmbedBatch(
   db: pg.Pool | pg.PoolClient,
   limit: number,
@@ -162,12 +174,6 @@ export async function nextEmbedBatch(
        ORDER BY i.id DESC LIMIT $1`,
       [],
     ],
-    [
-      `SELECT ${COLS} FROM items i
-       WHERE i.type = 'comment' AND ${TODO} AND NOT (i.id = ANY($2::bigint[]))
-       ORDER BY i.id DESC LIMIT $1`,
-      [],
-    ],
   ];
   for (const [sql, extra] of tiers) {
     if (out.length >= limit) break;
@@ -199,21 +205,21 @@ export interface EmbedStats {
 }
 
 // Embeds until outOfTime(), or until there is nothing left and isDone() says no more
-// items are coming. Never throws: embedding must not fail the poll.
+// items are coming. One batched request at a time, paced to the per-minute quota.
+// Never throws: embedding must not fail the poll.
 export async function runEmbedLoop(opts: {
   db: pg.Pool;
   embedder: Embedder;
-  concurrency: number;
   accountHnIds: () => readonly string[];
   outOfTime: () => boolean;
   isDone: () => boolean;
 }): Promise<EmbedStats> {
   const stats: EmbedStats = { embedded: 0, embedErrors: 0, embedSkipped: 0 };
   const attempted = new Set<string>();
-  const batchSize = opts.concurrency * 4;
+  let lastRequest = 0;
   try {
     while (!opts.outOfTime()) {
-      const batch = await nextEmbedBatch(opts.db, batchSize, opts.accountHnIds(), attempted);
+      const batch = await nextEmbedBatch(opts.db, EMBED_BATCH, opts.accountHnIds(), attempted);
       if (batch.length === 0) {
         if (opts.isDone()) break;
         await new Promise((r) => setTimeout(r, 1000));
@@ -221,36 +227,29 @@ export async function runEmbedLoop(opts: {
       }
       batch.forEach((r) => attempted.add(r.id));
 
-      const done: { id: string; embedding: number[] }[] = [];
-      let denied: AccessDeniedError | undefined;
-      let next = 0;
-      const worker = async () => {
-        while (next < batch.length && !opts.outOfTime() && !denied) {
-          const row = batch[next++]!;
-          const input = embedInput(row);
-          if (!input) {
-            stats.embedSkipped++;
-            continue;
-          }
-          try {
-            const v = await opts.embedder.embed(input, opts.outOfTime);
-            if (v) done.push({ id: row.id, embedding: v });
-          } catch (err) {
-            if (err instanceof AccessDeniedError) {
-              denied = err;
-              return;
-            }
-            stats.embedErrors++;
-            console.warn(JSON.stringify({ msg: "embed failed", id: row.id, error: String(err) }));
-          }
+      const rows = batch.map((r) => ({ id: r.id, input: embedInput(r) })).filter((r) => {
+        if (r.input) return true;
+        stats.embedSkipped++;
+        return false;
+      });
+      if (rows.length === 0) continue;
+
+      const wait = lastRequest + MIN_REQUEST_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (opts.outOfTime()) break;
+      lastRequest = Date.now();
+
+      try {
+        const vecs = await opts.embedder.embedBatch(rows.map((r) => r.input), opts.outOfTime);
+        await saveEmbeddings(opts.db, rows.map((r, i) => ({ id: r.id, embedding: vecs[i]! })));
+        stats.embedded += rows.length;
+      } catch (err) {
+        if (err instanceof AccessDeniedError) {
+          console.error(JSON.stringify({ msg: "bedrock access denied; embedding disabled this run", error: String(err) }));
+          break;
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(opts.concurrency, batch.length) }, worker));
-      await saveEmbeddings(opts.db, done);
-      stats.embedded += done.length;
-      if (denied) {
-        console.error(JSON.stringify({ msg: "bedrock access denied; embedding disabled this run", error: String(denied) }));
-        break;
+        stats.embedErrors += rows.length;
+        console.warn(JSON.stringify({ msg: "embed batch failed", count: rows.length, error: String(err) }));
       }
     }
   } catch (err) {

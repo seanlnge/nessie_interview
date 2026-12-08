@@ -28,16 +28,16 @@ resource "aws_iam_role_policy_attachment" "poller_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-# Embeddings for the "for you" feed (Titan Text Embeddings V2).
+# Embeddings for the "for you" feed (Cohere Embed English v3).
 data "aws_iam_policy_document" "poller_bedrock" {
   statement {
     actions   = ["bedrock:InvokeModel"]
-    resources = ["arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0"]
+    resources = ["arn:aws:bedrock:us-west-2::foundation-model/cohere.embed-english-v3"]
   }
 }
 
 resource "aws_iam_role_policy" "poller_bedrock" {
-  name   = "invoke-titan-embeddings"
+  name   = "invoke-embedding-model"
   role   = aws_iam_role.poller.id
   policy = data.aws_iam_policy_document.poller_bedrock.json
 }

@@ -85,11 +85,20 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_account_id_idx ON sessions (account_id);
 
 -- "For you" feed: pgvector embeddings of item text, written by the poller
--- (Bedrock amazon.titan-embed-text-v2:0, 512 dims, normalized). NULL = not yet
--- embedded, or nothing to embed (deleted/dead/empty). Compare with cosine `<=>`.
+-- (Bedrock cohere.embed-english-v3, 1024 dims). NULL = not yet embedded, or not
+-- embedded at all (other users' comments, deleted/dead/empty). Compare with cosine `<=>`.
 -- CREATE EXTENSION needs rds_superuser (the RDS master user has it).
 CREATE EXTENSION IF NOT EXISTS vector;
-ALTER TABLE items ADD COLUMN IF NOT EXISTS embedding vector(512);
+-- Drop an embedding column of another model's size (was Titan, vector(512));
+-- its dependent indexes go with it and are recreated below.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute
+              WHERE attrelid = 'items'::regclass AND attname = 'embedding' AND NOT attisdropped
+                AND format_type(atttypid, atttypmod) <> 'vector(1024)') THEN
+    ALTER TABLE items DROP COLUMN embedding;
+  END IF;
+END $$;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS embedding vector(1024);
 CREATE INDEX IF NOT EXISTS items_story_embedding_hnsw
   ON items USING hnsw (embedding vector_cosine_ops)
   WHERE type = 'story' AND embedding IS NOT NULL;

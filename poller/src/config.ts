@@ -11,7 +11,6 @@ export interface Config {
   hnBase: string;
   fetchConcurrency: number;
   runBudgetMs: number;
-  embedConcurrency: number;
   bedrockRegion: string;
 }
 
@@ -23,7 +22,6 @@ export function loadConfig(): Config {
     hnBase: (process.env.HN_BASE || "https://hacker-news.firebaseio.com/v0").replace(/\/+$/, ""),
     fetchConcurrency: intEnv("FETCH_CONCURRENCY", 32),
     runBudgetMs: intEnv("RUN_BUDGET_MS", 45_000),
-    embedConcurrency: intEnv("EMBED_CONCURRENCY", 16),
     bedrockRegion: process.env.BEDROCK_REGION || process.env.AWS_REGION || "us-west-2",
   };
 }

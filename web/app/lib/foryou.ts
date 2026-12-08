@@ -5,7 +5,7 @@ import { PAGE_SIZE, type Item } from "./hn";
 /**
  * Per-user recommendations from pgvector embeddings.
  *
- * The user's taste vector is the average of the (normalized Titan) embeddings
+ * The user's taste vector is the average of the (Cohere) embeddings
  * of their latest HISTORY_SIZE items (stories + comments) where items.by is
  * their account username, matched exactly (`by = $1`) so the (by, time DESC)
  * index serves it. Stories are ranked by cosine distance to that vector.

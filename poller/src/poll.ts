@@ -71,7 +71,6 @@ async function pollWithClient(config: Config, client: pg.PoolClient): Promise<Ru
   const embedding: Promise<EmbedStats> = runEmbedLoop({
     db: embedPool,
     embedder: new Embedder(config.bedrockRegion),
-    concurrency: config.embedConcurrency,
     accountHnIds: () => accountHnIds,
     outOfTime,
     isDone: () => fetchingDone,
