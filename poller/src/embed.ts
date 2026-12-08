@@ -133,7 +133,7 @@ const TODO = "i.embedding IS NULL AND NOT i.deleted AND NOT i.dead";
 // Next items to embed, in priority order:
 //   1. items by local accounts' HN users (canonical HN ids, so the (by, time) index applies)
 //   2. stories currently in any feed, by rank
-//   3. newest stories
+//   3. stories from the last 48 hours, newest first (no older backlog)
 // Other users' comments are never embedded: /foryou ranks stories only.
 export async function nextEmbedBatch(
   db: pg.Pool | pg.PoolClient,
@@ -171,6 +171,7 @@ export async function nextEmbedBatch(
     [
       `SELECT ${COLS} FROM items i
        WHERE i.type = 'story' AND ${TODO} AND NOT (i.id = ANY($2::bigint[]))
+         AND i.time > extract(epoch FROM now() - interval '48 hours')
        ORDER BY i.id DESC LIMIT $1`,
       [],
     ],
