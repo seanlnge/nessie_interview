@@ -23,7 +23,13 @@ export async function UserMenu() {
 
   return (
     <span className="flex items-center gap-3">
-      <span className="font-semibold">{user.username}</span>
+      <Link href={`/user?id=${encodeURIComponent(user.username)}`} className="font-semibold hover:underline">
+        {user.username}
+      </Link>
+      <span aria-hidden>|</span>
+      <Link href={`/threads?id=${encodeURIComponent(user.username)}`} className="hover:underline">
+        threads
+      </Link>
       <span aria-hidden>|</span>
       <form action={logoutAction} className="contents">
         <button type="submit" className="cursor-pointer hover:underline">

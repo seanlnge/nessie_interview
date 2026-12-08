@@ -9,6 +9,7 @@
     "once": "npm run build && tsx scripts/run-once.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1186.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {

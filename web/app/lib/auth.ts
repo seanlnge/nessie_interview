@@ -21,7 +21,8 @@ type AuthResult = { ok: true; user: SessionUser } | { ok: false; error: string }
 const SESSION_COOKIE = "session";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const BCRYPT_ROUNDS = 12;
-const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+// Hacker News username rules: accounts mirror real HN users.
+const USERNAME_RE = /^[a-zA-Z0-9_-]{2,15}$/;
 const INVALID_LOGIN = "Invalid username or password";
 
 // Identical to the accounts/sessions section of db/schema.sql. The poller
@@ -106,7 +107,7 @@ async function createSession(accountId: number): Promise<void> {
 export async function signup(username: string, password: string): Promise<AuthResult> {
   username = username.trim();
   if (!USERNAME_RE.test(username)) {
-    return { ok: false, error: "Username must be 3-32 characters: letters, numbers, _ or -" };
+    return { ok: false, error: "Username must be your Hacker News username (2-15 characters: letters, numbers, _ or -)" };
   }
   const pwBytes = Buffer.byteLength(password, "utf8");
   if (pwBytes < 8) return { ok: false, error: "Password must be at least 8 characters" };

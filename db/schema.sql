@@ -83,3 +83,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_account_id_idx ON sessions (account_id);
+
+-- "For you" feed: pgvector embeddings of item text, written by the poller
+-- (Bedrock amazon.titan-embed-text-v2:0, 512 dims, normalized). NULL = not yet
+-- embedded, or nothing to embed (deleted/dead/empty). Compare with cosine `<=>`.
+-- CREATE EXTENSION needs rds_superuser (the RDS master user has it).
+CREATE EXTENSION IF NOT EXISTS vector;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS embedding vector(512);
+CREATE INDEX IF NOT EXISTS items_story_embedding_hnsw
+  ON items USING hnsw (embedding vector_cosine_ops)
+  WHERE type = 'story' AND embedding IS NOT NULL;
+-- A user's latest items (web: latest 20 by `by`; poller: account users' items).
+CREATE INDEX IF NOT EXISTS items_by_time_idx ON items (by, time DESC);
+-- Poller's embedding work list: newest un-embedded stories / comments.
+CREATE INDEX IF NOT EXISTS items_embed_todo_idx
+  ON items (type, id DESC) WHERE embedding IS NULL AND NOT deleted AND NOT dead;

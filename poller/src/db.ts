@@ -9,7 +9,8 @@ export async function getPool(databaseUrl: string): Promise<pg.Pool> {
   if (!pool) {
     pool = new pg.Pool({
       connectionString: databaseUrl,
-      max: 1,
+      // One connection for the locked run loop, one for the concurrent embedding loop.
+      max: 2,
       idleTimeoutMillis: 120_000,
       connectionTimeoutMillis: 10_000,
       // TODO: bundle the RDS CA and verify the cert (rejectUnauthorized: true).
@@ -150,7 +151,12 @@ export async function saveItems(p: pg.PoolClient, items: readonly HnItem[], reso
            parent = EXCLUDED.parent, poll = EXCLUDED.poll,
            kids = EXCLUDED.kids, parts = EXCLUDED.parts,
            deleted = EXCLUDED.deleted, dead = EXCLUDED.dead,
-           fetched_at = EXCLUDED.fetched_at`,
+           fetched_at = EXCLUDED.fetched_at,
+           -- Re-embed when the embedded text changes; drop it when the item dies.
+           embedding = CASE
+             WHEN items.title IS DISTINCT FROM EXCLUDED.title OR items.url IS DISTINCT FROM EXCLUDED.url
+               OR items.text IS DISTINCT FROM EXCLUDED.text OR EXCLUDED.deleted OR EXCLUDED.dead
+             THEN NULL ELSE items.embedding END`,
         [JSON.stringify(unique)],
       );
     }
@@ -174,4 +180,41 @@ export async function saveUsers(db: Queryable, users: readonly HnUser[]): Promis
        submitted = EXCLUDED.submitted, fetched_at = EXCLUDED.fetched_at`,
     [JSON.stringify(unique)],
   );
+}
+
+export async function accountUsernames(db: Queryable): Promise<string[]> {
+  const { rows } = await db.query<{ username: string }>("SELECT username FROM accounts ORDER BY id");
+  return rows.map((r) => r.username);
+}
+
+// Ids (from `ids`) not yet in items, preserving input order.
+export async function missingItems(db: Queryable, ids: readonly number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT t.id FROM unnest($1::bigint[]) WITH ORDINALITY AS t(id, ord)
+     WHERE NOT EXISTS (SELECT 1 FROM items WHERE items.id = t.id)
+     ORDER BY t.ord`,
+    [ids],
+  );
+  return [...new Set(rows.map((r) => Number(r.id)))];
+}
+
+// For comments by these HN users, the first missing ancestor of each comment chain
+// (walking up through stored comments), so the root story can be shown.
+export async function missingAncestors(db: Queryable, hnIds: readonly string[], limit: number): Promise<number[]> {
+  if (hnIds.length === 0) return [];
+  const { rows } = await db.query<{ parent: string }>(
+    `WITH RECURSIVE chain(id, parent, depth) AS (
+       SELECT id, parent, 0 FROM items
+       WHERE by = ANY($1::text[]) AND type = 'comment' AND parent IS NOT NULL
+       UNION
+       SELECT p.id, p.parent, c.depth + 1 FROM chain c JOIN items p ON p.id = c.parent
+       WHERE p.type = 'comment' AND p.parent IS NOT NULL AND c.depth < 200
+     )
+     SELECT DISTINCT c.parent FROM chain c
+     WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.id = c.parent)
+     LIMIT $2`,
+    [hnIds, limit],
+  );
+  return rows.map((r) => Number(r.parent));
 }

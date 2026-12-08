@@ -28,6 +28,20 @@ resource "aws_iam_role_policy_attachment" "poller_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
+# Embeddings for the "for you" feed (Titan Text Embeddings V2).
+data "aws_iam_policy_document" "poller_bedrock" {
+  statement {
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0"]
+  }
+}
+
+resource "aws_iam_role_policy" "poller_bedrock" {
+  name   = "invoke-titan-embeddings"
+  role   = aws_iam_role.poller.id
+  policy = data.aws_iam_policy_document.poller_bedrock.json
+}
+
 resource "aws_cloudwatch_log_group" "poller" {
   name              = "/aws/lambda/${var.app_name}-poller"
   retention_in_days = 14
@@ -54,6 +68,7 @@ resource "aws_lambda_function" "poller" {
 
   depends_on = [
     aws_iam_role_policy_attachment.poller_logs,
+    aws_iam_role_policy.poller_bedrock,
     aws_cloudwatch_log_group.poller,
   ]
 }
