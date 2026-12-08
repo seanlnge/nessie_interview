@@ -34,6 +34,12 @@ data "aws_iam_policy_document" "poller_bedrock" {
     actions   = ["bedrock:InvokeModel"]
     resources = ["arn:aws:bedrock:us-west-2::foundation-model/cohere.embed-english-v3"]
   }
+  # Third-party Bedrock models are sold through AWS Marketplace; the invoking role
+  # must be able to see (and on first use, create) the account's subscription.
+  statement {
+    actions   = ["aws-marketplace:ViewSubscriptions", "aws-marketplace:Subscribe"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_role_policy" "poller_bedrock" {
