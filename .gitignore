@@ -1,0 +1,14 @@
+# secrets
+.env
+.env.*
+
+# terraform
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/crash.log
+
+# reference material, not part of the app
+API/
+canvas.excalidraw
