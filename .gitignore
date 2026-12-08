@@ -12,3 +12,5 @@ infra/crash.log
 # reference material, not part of the app
 API/
 canvas.excalidraw
+infra/tfplan
+infra/*.tfplan
