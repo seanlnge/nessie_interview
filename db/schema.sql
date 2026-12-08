@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_account_id_idx ON sessions (account_id);
 
 -- "For you" feed: pgvector embeddings of item text, written by the poller
--- (Bedrock cohere.embed-english-v3, 1024 dims). NULL = not yet embedded, or not
+-- (Bedrock amazon.titan-embed-text-v2:0, 1024 dims, normalized). NULL = not yet embedded, or not
 -- embedded at all (other users' comments, deleted/dead/empty). Compare with cosine `<=>`.
 -- CREATE EXTENSION needs rds_superuser (the RDS master user has it).
 CREATE EXTENSION IF NOT EXISTS vector;

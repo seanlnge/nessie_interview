@@ -28,17 +28,11 @@ resource "aws_iam_role_policy_attachment" "poller_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-# Embeddings for the "for you" feed (Cohere Embed English v3).
+# Embeddings for the "for you" feed (Titan Text Embeddings V2).
 data "aws_iam_policy_document" "poller_bedrock" {
   statement {
     actions   = ["bedrock:InvokeModel"]
-    resources = ["arn:aws:bedrock:us-west-2::foundation-model/cohere.embed-english-v3"]
-  }
-  # Third-party Bedrock models are sold through AWS Marketplace; the invoking role
-  # must be able to see (and on first use, create) the account's subscription.
-  statement {
-    actions   = ["aws-marketplace:ViewSubscriptions", "aws-marketplace:Subscribe"]
-    resources = ["*"]
+    resources = ["arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0"]
   }
 }
 
