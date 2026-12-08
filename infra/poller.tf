@@ -45,7 +45,6 @@ resource "aws_lambda_function" "poller" {
   architectures    = ["arm64"]
 
   # One run at a time: a slow run never overlaps the next minute's.
-  reserved_concurrent_executions = 1
 
   environment {
     variables = {
