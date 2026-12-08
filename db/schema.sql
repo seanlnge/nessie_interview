@@ -58,3 +58,28 @@ CREATE TABLE IF NOT EXISTS poller_state (
   key   TEXT PRIMARY KEY,
   value JSONB NOT NULL
 );
+
+-- Site accounts for username/password auth (distinct from `users`, which
+-- mirrors HN profiles). Usernames keep their display case; uniqueness is
+-- case-insensitive. salt is the bcrypt salt from genSalt; password_hash is
+-- bcrypt(password, salt) (the hash also embeds the salt).
+-- NOTE: web/app/lib/auth.ts repeats these statements verbatim to create the
+-- tables lazily; keep the two in sync.
+CREATE TABLE IF NOT EXISTS accounts (
+  id            BIGSERIAL PRIMARY KEY,
+  username      TEXT NOT NULL,
+  salt          TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_lower_idx ON accounts (lower(username));
+
+-- Login sessions. token_hash is the sha256 hex of the random cookie token,
+-- so a DB leak does not expose usable session cookies.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  account_id BIGINT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_account_id_idx ON sessions (account_id);

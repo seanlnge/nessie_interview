@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ActiveNavLinks, NavLinks } from "./NavLinks";
+import { UserMenu, UserMenuFallback } from "./UserMenu";
 
 export default function Nav() {
   return (
@@ -12,6 +13,13 @@ export default function Nav() {
         <Suspense fallback={<NavLinks />}>
           <ActiveNavLinks />
         </Suspense>
+        {/* Session cookie is request data: keep it in its own boundary so the
+            rest of the nav (and layout) stays in the static shell. */}
+        <div className="ml-auto flex items-center">
+          <Suspense fallback={<UserMenuFallback />}>
+            <UserMenu />
+          </Suspense>
+        </div>
       </nav>
     </header>
   );
