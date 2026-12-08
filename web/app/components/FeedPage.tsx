@@ -16,21 +16,11 @@ function StoryRow({ story, rank, now }: { story: Item; rank: number; now: number
         {rank}
       </span>
       <div className="min-w-0 flex-1">
-        {story.url ? (
-          <a
-            href={story.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium hover:underline"
-          >
-            {story.title}
-          </a>
-        ) : (
-          // Ask HN / text posts have no URL: open them locally.
-          <Link href={itemLink(story.id)} className="font-medium hover:underline">
-            {story.title}
-          </Link>
-        )}
+        {/* Titles open the detail view; the external link is on the thumbnail
+            and on the detail page's preview card. */}
+        <Link href={itemLink(story.id)} className="font-medium hover:underline">
+          {story.title}
+        </Link>
         {host && <span className="ml-2 text-sm text-zinc-500">({host})</span>}
         <div className="mt-1 text-sm text-zinc-500">
           {isJob ? (
