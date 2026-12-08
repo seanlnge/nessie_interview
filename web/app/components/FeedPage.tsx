@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getFeedPage, PAGE_SIZE, type Feed, type Item } from "../lib/hn";
 import { domain, itemLink, timeAgo, toPositiveInt } from "../lib/format";
+import { OgThumb } from "./OgPreview";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -10,11 +11,11 @@ function StoryRow({ story, rank, now }: { story: Item; rank: number; now: number
   const isJob = story.type === "job";
 
   return (
-    <li className="flex gap-4 py-3">
+    <li className="flex items-start gap-4 py-3">
       <span className="w-8 shrink-0 text-right font-mono text-sm text-zinc-400">
         {rank}
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         {story.url ? (
           <a
             href={story.url}
@@ -44,6 +45,11 @@ function StoryRow({ story, rank, now }: { story: Item; rank: number; now: number
           )}
         </div>
       </div>
+      {story.url && (
+        <div className="ml-auto shrink-0">
+          <OgThumb url={story.url} />
+        </div>
+      )}
     </li>
   );
 }

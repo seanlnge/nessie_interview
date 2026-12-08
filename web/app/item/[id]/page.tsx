@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getItemTree, type ItemNode } from "../../lib/hn";
 import { domain, timeAgo } from "../../lib/format";
+import { OgCard } from "../../components/OgPreview";
 
 const html = "break-words leading-6 [&_a]:underline [&_p]:mt-2 [&_pre]:overflow-x-auto [&_pre]:text-xs";
 
@@ -71,6 +72,11 @@ async function ItemView({ params }: { params: PageProps<"/item/[id]">["params"] 
         </div>
       ) : (
         <div>
+          {tree.url && (
+            <div className="mb-4">
+              <OgCard url={tree.url} />
+            </div>
+          )}
           <h1 className="text-xl font-semibold">
             {tree.url ? (
               <a href={tree.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
