@@ -1,18 +1,10 @@
+import "server-only";
 import { cacheLife } from "next/cache";
+import { query } from "./db";
 
-const BASE = "https://hacker-news.firebaseio.com/v0";
 export const PAGE_SIZE = 30;
 
-// Story-list endpoints from the API README ("Live Data").
-export const FEEDS = {
-  top: "topstories",
-  new: "newstories",
-  best: "beststories",
-  show: "showstories",
-  ask: "askstories",
-  job: "jobstories",
-} as const;
-export type Feed = keyof typeof FEEDS;
+export type Feed = "top" | "new" | "best" | "show" | "ask" | "job";
 
 export type Item = {
   id: number;
@@ -30,86 +22,139 @@ export type Item = {
   dead?: boolean;
 };
 
-async function getItem(id: number): Promise<Item | null> {
-  const res = await fetch(`${BASE}/item/${id}.json`);
-  if (!res.ok) return null;
-  return res.json();
+// <=60s stale; expire < 5min keeps these out of prerendering.
+const POLL_CACHE = { stale: 30, revalidate: 30, expire: 60 };
+
+const COLUMNS = [
+  "id", "type", "by", "time", "title", "url", "text", "score", "descendants",
+  "parent", "kids", "deleted", "dead",
+];
+const ITEM_COLS = COLUMNS.join(", ");
+const cols = (alias: string) => COLUMNS.map((c) => `${alias}.${c}`).join(", ");
+
+type ItemRow = {
+  id: number;
+  type: Item["type"] | null;
+  by: string | null;
+  time: number | null;
+  title: string | null;
+  url: string | null;
+  text: string | null;
+  score: number | null;
+  descendants: number | null;
+  parent: number | null;
+  kids: number[];
+  deleted: boolean;
+  dead: boolean;
+};
+
+function toItem(r: ItemRow): Item {
+  return {
+    id: r.id,
+    type: r.type ?? "story",
+    by: r.by ?? undefined,
+    time: r.time ?? 0,
+    title: r.title ?? undefined,
+    url: r.url ?? undefined,
+    text: r.text ?? undefined,
+    score: r.score ?? undefined,
+    descendants: r.descendants ?? undefined,
+    parent: r.parent ?? undefined,
+    kids: r.kids,
+    deleted: r.deleted,
+    dead: r.dead,
+  };
 }
 
-const live = (i: Item | null): i is Item => !!i && !i.deleted && !i.dead;
+const now = () => Math.floor(Date.now() / 1000);
 
 export async function getFeedPage(feed: Feed, page: number) {
   "use cache";
-  cacheLife("minutes");
-
-  const res = await fetch(`${BASE}/${FEEDS[feed]}.json`);
-  if (!res.ok) throw new Error(`${FEEDS[feed]} failed: ${res.status}`);
-  const ids: number[] = await res.json();
+  cacheLife(POLL_CACHE);
 
   const start = (page - 1) * PAGE_SIZE;
-  const items = await Promise.all(
-    ids.slice(start, start + PAGE_SIZE).map(getItem),
-  );
+  const [rows, [{ count }]] = await Promise.all([
+    query<ItemRow>(
+      `SELECT ${cols("i")}
+         FROM feeds f
+         JOIN items i ON i.id = f.item_id
+        WHERE f.feed = $1 AND f.rank >= $2 AND f.rank < $3
+          AND NOT i.deleted AND NOT i.dead
+        ORDER BY f.rank`,
+      [feed, start, start + PAGE_SIZE],
+    ),
+    query<{ count: number }>(
+      `SELECT count(*) AS count FROM feeds WHERE feed = $1`,
+      [feed],
+    ),
+  ]);
 
   return {
-    stories: items.filter(live),
-    totalPages: Math.max(1, Math.ceil(ids.length / PAGE_SIZE)),
-    // Taken inside the cache scope so ages line up with this snapshot.
-    fetchedAt: Math.floor(Date.now() / 1000),
+    stories: rows.map(toItem),
+    totalPages: Math.max(1, Math.ceil(count / PAGE_SIZE)),
+    fetchedAt: now(),
   };
 }
 
 export type ItemNode = Item & { children: ItemNode[] };
 
-// The README's advice: "Load the item and get their IDs, then load them."
-// Fetches the whole comment tree for an item, each level in parallel.
-async function loadTree(id: number): Promise<ItemNode | null> {
-  const item = await getItem(id);
-  if (!item || item.deleted) return null;
-  const children = await Promise.all((item.kids ?? []).map(loadTree));
-  return { ...item, children: children.filter((c): c is ItemNode => c !== null) };
-}
-
 export async function getItemTree(id: number) {
   "use cache";
-  cacheLife("minutes");
+  cacheLife(POLL_CACHE);
 
-  const tree = await loadTree(id);
-  return { tree, fetchedAt: Math.floor(Date.now() / 1000) };
+  const rows = await query<ItemRow>(
+    `WITH RECURSIVE tree AS (
+       SELECT ${ITEM_COLS} FROM items WHERE id = $1 AND NOT deleted
+       UNION ALL
+       SELECT ${cols("c")}
+         FROM items c JOIN tree t ON c.parent = t.id
+        WHERE NOT c.deleted
+     )
+     SELECT * FROM tree`,
+    [id],
+  );
+
+  const nodes = new Map<number, ItemNode>();
+  for (const r of rows) nodes.set(r.id, { ...toItem(r), children: [] });
+  for (const node of nodes.values()) {
+    if (node.id !== id && node.parent !== undefined) {
+      nodes.get(node.parent)?.children.push(node);
+    }
+  }
+  // Order by parent's kids; unknown children last by id.
+  for (const node of nodes.values()) {
+    if (node.children.length < 2) continue;
+    const pos = new Map((node.kids ?? []).map((k, i) => [k, i]));
+    node.children.sort(
+      (a, b) =>
+        (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity) || a.id - b.id,
+    );
+  }
+
+  return { tree: nodes.get(id) ?? null, fetchedAt: now() };
 }
 
-// There is no comments endpoint, so walk backward from maxitem (as the README
-// suggests) and keep only comments. `before` is a cursor: the id to start at.
 export async function getRecentComments(before?: number) {
   "use cache";
-  cacheLife("minutes");
+  cacheLife(POLL_CACHE);
 
-  let cursor = before;
-  if (!cursor) {
-    const res = await fetch(`${BASE}/maxitem.json`);
-    if (!res.ok) throw new Error(`maxitem failed: ${res.status}`);
-    cursor = (await res.json()) as number;
-  }
+  const live = `type = 'comment' AND NOT deleted AND NOT dead`;
+  const rows = before
+    ? await query<ItemRow>(
+        `SELECT ${ITEM_COLS} FROM items
+          WHERE ${live} AND id < $1 ORDER BY id DESC LIMIT $2`,
+        [before, PAGE_SIZE],
+      )
+    : await query<ItemRow>(
+        `SELECT ${ITEM_COLS} FROM items
+          WHERE ${live} ORDER BY id DESC LIMIT $1`,
+        [PAGE_SIZE],
+      );
 
-  const BATCH = 60;
-  const comments: Item[] = [];
-  // Most new items are comments, so a few batches is plenty; cap it anyway.
-  for (let round = 0; round < 5 && comments.length < PAGE_SIZE && cursor > 0; round++) {
-    const ids = Array.from({ length: BATCH }, (_, i) => cursor! - i).filter(
-      (id) => id > 0,
-    );
-    const items = await Promise.all(ids.map(getItem));
-    for (const item of items) {
-      if (comments.length === PAGE_SIZE) break;
-      if (live(item) && item.type === "comment") comments.push(item);
-    }
-    cursor -= BATCH;
-  }
-
-  const last = comments.at(-1);
+  const comments = rows.map(toItem);
   return {
     comments,
-    next: last ? last.id - 1 : undefined,
-    fetchedAt: Math.floor(Date.now() / 1000),
+    next: comments.length === PAGE_SIZE ? comments.at(-1)!.id : undefined,
+    fetchedAt: now(),
   };
 }

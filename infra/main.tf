@@ -6,6 +6,14 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.4"
+    }
   }
 }
 
@@ -33,6 +41,9 @@ resource "aws_amplify_app" "this" {
                 - npm ci
             build:
               commands:
+                # Amplify SSR compute only sees runtime env vars that are
+                # written into .env.production at build time.
+                - echo "DATABASE_URL=$DATABASE_URL" >> .env.production
                 - npm run build
           artifacts:
             baseDirectory: .next
@@ -46,6 +57,7 @@ resource "aws_amplify_app" "this" {
 
   environment_variables = {
     AMPLIFY_MONOREPO_APP_ROOT = var.app_root
+    DATABASE_URL              = local.database_url
   }
 }
 

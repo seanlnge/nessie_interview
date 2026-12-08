@@ -39,3 +39,27 @@ variable "app_root" {
   type        = string
   default     = "web"
 }
+
+variable "db_name" {
+  description = "Name of the Postgres database."
+  type        = string
+  default     = "hn"
+}
+
+variable "db_username" {
+  description = "Master username for the Postgres instance."
+  type        = string
+  default     = "hnadmin"
+}
+
+variable "db_instance_class" {
+  description = "RDS instance class."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_allowed_cidrs" {
+  description = "CIDR blocks allowed to reach Postgres on 5432. Open by default because Amplify SSR compute has no fixed egress IPs."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

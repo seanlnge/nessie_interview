@@ -1,0 +1,21 @@
+{
+  "name": "hn-poller",
+  "private": true,
+  "type": "module",
+  "description": "Polls the Hacker News API every minute and writes everything into Postgres.",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "once": "npm run build && tsx scripts/run-once.ts"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
